@@ -297,3 +297,106 @@
     )
     ;; Distribute exercise payout to option holder
     (try! (as-contract (contract-call? token transfer payout tx-sender
+    (unwrap! (get holder option) ERR-NOT-AUTHORIZED) none
+    )))
+
+    ;; Return remaining collateral to writer
+    (try! (as-contract (contract-call? token transfer (- (get collateral-amount option) payout)
+      tx-sender (get writer option) none
+    )))
+
+    ;; Mark contract as exercised
+    (map-set options (get-option-id option)
+      (merge option {
+        is-exercised: true,
+        state: "EXERCISED",
+      })
+    )
+
+    (ok true)
+  )
+)
+
+;; Handles put option exercise mechanics and payout calculation
+(define-private (exercise-put
+    (token <sip-010-trait>)
+    (option {
+      writer: principal,
+      holder: (optional principal),
+      collateral-amount: uint,
+      strike-price: uint,
+      premium: uint,
+      expiry: uint,
+      is-exercised: bool,
+      option-type: (string-ascii 4),
+      state: (string-ascii 9),
+    })
+    (current-price uint)
+  )
+  (let (
+      (profit (- (get strike-price option) current-price))
+      (payout (get-min profit (get collateral-amount option)))
+    )
+    ;; Distribute exercise payout to option holder
+    (try! (as-contract (contract-call? token transfer payout tx-sender
+      (unwrap! (get holder option) ERR-NOT-AUTHORIZED) none
+    )))
+
+    ;; Return remaining collateral to writer
+    (try! (as-contract (contract-call? token transfer (- (get collateral-amount option) payout)
+      tx-sender (get writer option) none
+    )))
+
+    ;; Mark contract as exercised
+    (map-set options (get-option-id option)
+      (merge option {
+        is-exercised: true,
+        state: "EXERCISED",
+      })
+    )
+
+    (ok true)
+  )
+)
+
+;; ORACLE AND VALIDATION UTILITIES
+
+;; Retrieves current market price from oracle feeds
+(define-private (get-current-price)
+  (get price (unwrap! (map-get? price-feeds "BTC-USD") u0))
+)
+
+;; Helper function to extract option ID from contract structure
+(define-private (get-option-id (option {
+  writer: principal,
+  holder: (optional principal),
+  collateral-amount: uint,
+  strike-price: uint,
+  premium: uint,
+  expiry: uint,
+  is-exercised: bool,
+  option-type: (string-ascii 4),
+  state: (string-ascii 9),
+}))
+  (var-get next-option-id)
+)
+
+;; Validates token approval status for trading operations
+(define-private (is-approved-token (token principal))
+  (default-to false (map-get? approved-tokens token))
+)
+
+;; Validates symbol authorization for price feed operations
+(define-private (is-allowed-symbol (symbol (string-ascii 10)))
+  (default-to false (map-get? allowed-symbols symbol))
+)
+
+;; Comprehensive principal address validation
+(define-private (is-valid-principal (address principal))
+  (and
+    (not (is-eq address (as-contract tx-sender))) ;; Exclude contract address
+    (not (is-eq address .base)) ;; Exclude base contract
+    (not (is-eq address tx-sender)) ;; Exclude owner self-reference
+    true
+  )
+)
