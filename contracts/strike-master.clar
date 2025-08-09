@@ -400,3 +400,123 @@
     true
   )
 )
+
+;; Trading symbol format validation
+(define-private (is-valid-symbol (symbol (string-ascii 10)))
+  (and
+    (not (is-eq symbol "")) ;; Non-empty requirement
+    (not (is-eq symbol " ")) ;; No whitespace-only symbols
+    (>= (len symbol) u2) ;; Minimum length enforcement
+  )
+)
+
+;; Critical token protection (prevents removal of essential assets)
+(define-private (is-critical-token (token principal))
+  (or
+    (is-eq token .wrapped-btc)
+    (is-eq token .wrapped-stx)
+  )
+)
+
+;; Critical symbol protection (prevents removal of essential price feeds)
+(define-private (is-critical-symbol (symbol (string-ascii 10)))
+  (or
+    (is-eq symbol "BTC-USD")
+    (is-eq symbol "STX-USD")
+  )
+)
+
+;; READ-ONLY QUERY FUNCTIONS
+
+;; Retrieves complete option contract details by ID
+(define-read-only (get-option (option-id uint))
+  (map-get? options option-id)
+)
+
+;; Fetches user's complete trading position and collateral status
+(define-read-only (get-user-position (user principal))
+  (map-get? user-positions user)
+)
+
+;; Returns current protocol fee rate in basis points
+(define-read-only (get-protocol-fee-rate)
+  (var-get protocol-fee-rate)
+)
+
+;; ADMINISTRATIVE FUNCTIONS
+
+;; Updates protocol fee structure (owner-only operation)
+(define-public (set-protocol-fee-rate (new-rate uint))
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (<= new-rate u1000) ERR-INVALID-PREMIUM) ;; Maximum 10% fee cap
+    (var-set protocol-fee-rate new-rate)
+    (ok true)
+  )
+)
+
+;; Updates oracle price feeds with current market data
+(define-public (update-price-feed
+    (symbol (string-ascii 10))
+    (price uint)
+    (timestamp uint)
+  )
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (is-allowed-symbol symbol) ERR-INVALID-SYMBOL)
+    (asserts! (>= timestamp stacks-block-height) ERR-INVALID-TIMESTAMP)
+    (asserts! (> price u0) ERR-INVALID-STRIKE-PRICE)
+
+    (map-set price-feeds symbol {
+      price: price,
+      timestamp: timestamp,
+      source: tx-sender,
+    })
+    (ok true)
+  )
+)
+
+;; Manages token whitelist for approved collateral assets
+(define-public (set-approved-token
+    (token principal)
+    (approved bool)
+  )
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (is-valid-principal token) ERR-INVALID-ADDRESS)
+    (asserts! (not (is-eq token .base)) ERR-INVALID-TOKEN)
+
+    ;; Protect critical tokens from unauthorized removal
+    (asserts! (or
+      approved
+      (not (is-critical-token token))
+    )
+      ERR-NOT-AUTHORIZED
+    )
+
+    (map-set approved-tokens token approved)
+    (ok true)
+  )
+)
+
+;; Manages allowed trading symbols for price feed operations
+(define-public (set-allowed-symbol
+    (symbol (string-ascii 10))
+    (allowed bool)
+  )
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (is-valid-symbol symbol) ERR-EMPTY-SYMBOL)
+
+    ;; Protect critical symbols from unauthorized removal
+    (asserts! (or
+      allowed
+      (not (is-critical-symbol symbol))
+    )
+      ERR-NOT-AUTHORIZED
+    )
+
+    (map-set allowed-symbols symbol allowed)
+    (ok true)
+  )
+)
